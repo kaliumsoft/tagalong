@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeout
 
@@ -120,7 +121,7 @@ class TagalongScanner(private val context: Context, private val log: (String) ->
         val bonded = CompletableDeferred<Boolean>()
         val rx = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
-                val d = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                val d = i.bluetoothDevice()
                 when (i.action) {
                     BluetoothDevice.ACTION_FOUND -> {
                         val nm = d?.name
@@ -165,7 +166,7 @@ class TagalongScanner(private val context: Context, private val log: (String) ->
         val bonded = CompletableDeferred<Boolean>()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
-                val d = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                val d = intent.bluetoothDevice()
                 if (d?.address != device.address) return
                 when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)) {
                     BluetoothDevice.BOND_BONDED -> bonded.complete(true)
@@ -186,3 +187,9 @@ class TagalongScanner(private val context: Context, private val log: (String) ->
         }
     }
 }
+
+/** The EXTRA_DEVICE of a bluetooth broadcast; the typed overload exists only from API 33. */
+@Suppress("DEPRECATION")
+private fun Intent.bluetoothDevice(): BluetoothDevice? =
+    if (Build.VERSION.SDK_INT >= 33) getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+    else getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)

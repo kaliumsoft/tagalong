@@ -14,11 +14,11 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -158,7 +158,7 @@ fun PhotosContent(
                 },
                 navigationIcon = {
                     IconButton(onClick = if (selecting) onClearSelection else onBack) {
-                        Icon(if (selecting) Icons.Filled.Close else Icons.Filled.ArrowBack,
+                        Icon(if (selecting) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = if (selecting) "Clear selection" else "Back")
                     }
                 },
@@ -184,7 +184,8 @@ fun PhotosContent(
             // Progress / status strip. Stays at a fixed height so the grid does not jump.
             if (loading || busy) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    if (busy && progress != null) LinearProgressIndicator(progress = progress, modifier = Modifier.fillMaxWidth())
+                    val p = progress
+                    if (busy && p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
                     else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Text(status.ifBlank { "Reading the memory card…" }, style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 4.dp))
@@ -338,7 +339,8 @@ fun PhotoViewer(
 
                     if (busy || status.isNotBlank()) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            if (busy && progress != null) LinearProgressIndicator(progress = progress, modifier = Modifier.fillMaxWidth())
+                            val p = progress
+                            if (busy && p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
                             else if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             Text(status, style = MaterialTheme.typography.bodySmall, color = Color.White,
                                 modifier = Modifier.padding(top = 4.dp))
@@ -352,7 +354,7 @@ fun PhotoViewer(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(enabled = hasPrev, onClick = onPrev) {
-                            Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "Previous photo", tint = Color.White)
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous photo", tint = Color.White)
                         }
                         OutlinedButton(enabled = !busy, onClick = onDownloadJpeg, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
                             Text("Save JPEG", color = Color.White)
@@ -361,7 +363,7 @@ fun PhotoViewer(
                             Text("Save NEF")
                         }
                         IconButton(enabled = hasNext, onClick = onNext) {
-                            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = "Next photo", tint = Color.White)
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next photo", tint = Color.White)
                         }
                     }
                 }
