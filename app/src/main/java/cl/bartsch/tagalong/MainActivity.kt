@@ -12,13 +12,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -30,7 +34,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("MissingPermission")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { App() } }
+        setContent { TagalongTheme { App() } }
     }
 }
 
@@ -80,6 +84,7 @@ fun App() {
         val p = Profiles.active(ctx)
         val bd = runCatching { TagalongScanner(ctx).bondedDevice() }.getOrNull()
         return listOf(
+            "Build" to buildStamp(ctx),
             "Profile" to p.name,
             "Bluetooth name" to p.btName.ifBlank { "(learned on first scan)" },
             "Camera MAC" to p.mac.ifBlank { "(not set)" },
@@ -99,8 +104,6 @@ fun App() {
     }
 
     ScreenContent(
-        buildStamp = buildStamp(ctx),
-        identityHex = identityHex,
         ssid = ssid,
         psk = psk,
         logLines = logLines,
@@ -211,11 +214,13 @@ fun App() {
     )
 }
 
-/** Stateless screen UI — all state and actions passed in, so it is @Preview-able. */
+/**
+ * Stateless main screen — all state and actions are passed in, so it is @Preview-able.
+ * Layout, top to bottom: active camera card → pairing prompt (only if not paired) → time & GPS
+ * → photos → activity log. Disabled actions always carry a one-line reason underneath.
+ */
 @Composable
 fun ScreenContent(
-    buildStamp: String,
-    identityHex: String,
     ssid: String,
     psk: String,
     logLines: List<String>,
@@ -248,30 +253,45 @@ fun ScreenContent(
     var menuOpen by remember { mutableStateOf(false) }
     var showCreds by remember { mutableStateOf(false) }
 
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxSize(),
-           verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val active = profiles.firstOrNull { it.id == activeId }
+    val syncBlocked = when {
+        pairOnMain -> "Pair the camera first"
+        autoRunning -> "Stop auto-sync to sync manually"
+        else -> null
+    }
+    val photosBlocked = when {
+        pairOnMain -> "Pair the camera first"
+        autoRunning -> "Stop auto-sync first"
+        else -> null
+    }
+    val cameraStatus = when {
+        active == null -> "Add a camera to get started"
+        pairOnMain -> "Not paired yet"
+        autoRunning -> "Auto-sync on · every ${fmtInterval(intervalSec)}"
+        else -> "Paired · ready"
+    }
 
-        // Header: title + build/identity, with maintenance actions tucked into an overflow menu.
+    Column(
+        Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Header
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Tagalong" + (profiles.firstOrNull { it.id == activeId }?.let { " · ${it.name}" } ?: "  No Profile Selected"),
-                    style = MaterialTheme.typography.titleLarge)
-                Text("$buildStamp · id $identityHex", style = MaterialTheme.typography.bodySmall)
-            }
+            Text("Tagalong", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             Box {
-                TextButton(onClick = { menuOpen = true }) { Text("⋮", style = MaterialTheme.typography.titleLarge) }
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(text = { Text("Camera info…") },
+                    DropdownMenuItem(text = { Text("Camera info") },
                         onClick = { menuOpen = false; showInfo = true })
-                    DropdownMenuItem(text = { Text("Cameras…") },
+                    DropdownMenuItem(text = { Text("Cameras") },
                         onClick = { menuOpen = false; showCameras = true })
-                    DropdownMenuItem(text = { Text("Manual Wi-Fi credentials…") },
+                    DropdownMenuItem(text = { Text("Manual Wi-Fi credentials") },
                         onClick = { menuOpen = false; showCreds = true })
-                    DropdownMenuItem(text = { Text("Auto-sync interval: ${fmtInterval(intervalSec)}…") },
-                        onClick = { menuOpen = false; showInterval = true })
-                    DropdownMenuItem(text = { Text("Clear log") },
+                    DropdownMenuItem(text = { Text("Clear activity log") },
                         onClick = { menuOpen = false; onClearLog() })
-                    HorizontalDivider(Modifier, DividerDefaults.Thickness, DividerDefaults.color)
+                    HorizontalDivider()
                     DropdownMenuItem(text = { Text("New identity") },
                         onClick = { menuOpen = false; onNewIdentity() })
                     DropdownMenuItem(text = { Text("Forget pairings") },
@@ -280,28 +300,113 @@ fun ScreenContent(
             }
         }
 
-        // Until the camera is BT-bonded, pairing is the only thing you can do: the two main
-        // actions stay greyed out so the first-time flow is unambiguous.
-        if (pairOnMain) {
-            Button(onClick = onPairClassic, Modifier.fillMaxWidth()) {
-                Text("Pair camera (BT) — do this first")
+        // Active camera
+        Card(
+            Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            Row(
+                Modifier.padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Camera", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(active?.name ?: "None selected", style = MaterialTheme.typography.titleMedium)
+                    Text(cameraStatus, style = MaterialTheme.typography.bodySmall,
+                        color = if (pairOnMain || active == null) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.tertiary)
+                }
+                TextButton(onClick = { showCameras = true }) { Text("Switch") }
             }
-            Text("Camera not paired yet. Put it in pairing mode (SETUP ▸ Connect to smart device) " +
-                 "and tap Pair camera.", style = MaterialTheme.typography.bodySmall)
-        }
-        Button(onClick = onConnectSync, Modifier.fillMaxWidth(), enabled = !pairOnMain && !autoRunning) {
-            Text("Connect & Sync Time + GPS")
-        }
-        Button(onClick = onToggleAutoSync, Modifier.fillMaxWidth(), enabled = !pairOnMain) {
-            Text(if (autoRunning) "Stop auto-sync" else "Auto-sync every ${fmtInterval(intervalSec)}")
-        }
-        Button(onClick = onAutoWifi, Modifier.fillMaxWidth(), enabled = !pairOnMain && !autoRunning && !photosBusy) {
-            Text(if (photosBusy) "Connecting to camera ..." else "Photos (Wi-Fi)")
         }
 
-        HorizontalDivider(Modifier, DividerDefaults.Thickness, DividerDefaults.color)
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            logLines.reversed().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+        // Pairing prompt: only until the camera is BT-bonded.
+        if (pairOnMain) {
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Pair the camera first", style = MaterialTheme.typography.titleSmall)
+                    Text("On the camera, open SETUP ▸ Connect to smart device, then tap Pair.",
+                        style = MaterialTheme.typography.bodyMedium)
+                    Button(onClick = onPairClassic, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text("Pair camera (Bluetooth)")
+                    }
+                }
+            }
+        }
+
+        SectionCard("Time & location") {
+            Button(onClick = onConnectSync, enabled = syncBlocked == null,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Text("Connect & sync now")
+            }
+            Text(syncBlocked ?: "Sends this phone's time and GPS fix to the camera once.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HorizontalDivider()
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(value = autoRunning, enabled = !pairOnMain,
+                        role = Role.Switch, onValueChange = { onToggleAutoSync() }),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Auto-sync", style = MaterialTheme.typography.bodyLarge)
+                    Text(if (autoRunning) "Running in the background" else "Keeps the camera's clock and GPS current",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = autoRunning, onCheckedChange = null, enabled = !pairOnMain)
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Auto-sync interval", style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f))
+                TextButton(onClick = { showInterval = true }) { Text(fmtInterval(intervalSec)) }
+            }
+        }
+
+        SectionCard("Photos") {
+            Button(onClick = onAutoWifi,
+                enabled = photosBlocked == null && !photosBusy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                if (photosBusy) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Connecting to camera…")
+                } else {
+                    Text("Browse photos")
+                }
+            }
+            Text(photosBlocked ?: "Joins the camera's Wi-Fi and lists the memory card.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        // Activity log: newest first, fills the remaining height.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Activity", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = onClearLog) { Text("Clear") }
+        }
+        Card(
+            Modifier.fillMaxWidth().weight(1f),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            if (logLines.isEmpty()) {
+                Text("No activity yet.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp))
+            } else {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp)) {
+                    items(logLines.reversed()) { line ->
+                        Text(line, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.padding(vertical = 2.dp))
+                    }
+                }
+            }
         }
     }
 
@@ -317,18 +422,31 @@ fun ScreenContent(
         onJoin = { showCreds = false; onJoinWifi() }, onCancel = { showCreds = false })
 }
 
+/** Titled grouping card used for the Time & location and Photos sections. */
+@Composable
+private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            content()
+        }
+    }
+}
+
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 private fun ScreenContentPreview() {
-    MaterialTheme {
+    TagalongTheme {
         ScreenContent(
-            buildStamp = "2026-11-02 14:30",
-            identityHex = "a1b2c3d4e5f60718",
-            ssid = "D780_0000000",
-            psk = "",
+            ssid = "D780_0000000", psk = "",
             logLines = listOf("ready", "scanning for camera ...", "found AAAA_0000000", "authenticated (idx=3)"),
             onSsidChange = {}, onPskChange = {}, onNewIdentity = {}, onForgetBonds = {},
             onPairClassic = {}, onConnectSync = {}, onAutoWifi = {}, onJoinWifi = {}, onClearLog = {},
+            profiles = previewProfiles, activeId = "1",
         )
     }
 }
@@ -342,13 +460,13 @@ private val previewProfiles = listOf(
     Profile("2", "Z6 II", "", "", "0011223344556677"),
 )
 
-/** First run: camera not bonded -> Pair is promoted, the other actions are greyed out. */
+/** First run: camera not bonded -> Pair is promoted, the other actions are greyed out with reasons. */
 @Preview(showBackground = true, showSystemUi = true, name = "Not paired")
 @Composable
 private fun ScreenContentNotPairedPreview() {
-    MaterialTheme {
+    TagalongTheme {
         ScreenContent(
-            buildStamp = "2026-11-02 14:30", identityHex = "a1b2c3d4e5f60718", ssid = "", psk = "",
+            ssid = "", psk = "",
             logLines = listOf("14:30:01  ready"),
             onSsidChange = {}, onPskChange = {}, onNewIdentity = {}, onForgetBonds = {},
             onPairClassic = {}, onConnectSync = {}, onAutoWifi = {}, onJoinWifi = {},
@@ -357,13 +475,13 @@ private fun ScreenContentNotPairedPreview() {
     }
 }
 
-/** Background auto-sync running: sync/Wi-Fi buttons disabled, toggle reads "Stop". */
+/** Background auto-sync running: sync/Wi-Fi buttons disabled, switch is on. */
 @Preview(showBackground = true, showSystemUi = true, name = "Auto-sync running")
 @Composable
 private fun ScreenContentAutoSyncPreview() {
-    MaterialTheme {
+    TagalongTheme {
         ScreenContent(
-            buildStamp = "2026-11-02 14:30", identityHex = "a1b2c3d4e5f60718", ssid = "", psk = "",
+            ssid = "", psk = "",
             logLines = listOf("14:41:40  synced 41.71646, 2.74215", "14:41:30  auto-sync running, every 10 s"),
             onSsidChange = {}, onPskChange = {}, onNewIdentity = {}, onForgetBonds = {},
             onPairClassic = {}, onConnectSync = {}, onAutoWifi = {}, onJoinWifi = {},
@@ -372,7 +490,7 @@ private fun ScreenContentAutoSyncPreview() {
     }
 }
 
-/** APK install time, so the main screen shows which build is actually running. */
+/** APK install time, so the camera info dialog shows which build is actually running. */
 private fun buildStamp(ctx: Context): String {
     val t = runCatching {
         ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime

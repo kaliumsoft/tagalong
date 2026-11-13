@@ -20,8 +20,8 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 
 /**
- * One live camera connection for browsing/downloading photos: BLE auth -> start the camera AP ->
- * join it -> PTP/IP session. PTP is strictly one-operation-at-a-time, so every call goes through
+ * One live camera connection for browsing/downloading photos: (BLE auth -> start the camera AP, for
+ * BLE cameras) -> join the AP -> PTP/IP session. PTP is strictly one-operation-at-a-time, so every call goes through
  * [mutex]; callers that scroll away simply get cancelled while waiting for the lock.
  */
 class CameraSession(private val ctx: Context, private val log: (String) -> Unit = {}) {
@@ -43,21 +43,34 @@ class CameraSession(private val ctx: Context, private val log: (String) -> Unit 
     private suspend fun <T> io(block: (PtpIp) -> T): T =
         mutex.withLock { withContext(Dispatchers.IO) { block(ptp ?: error("camera session closed")) } }
 
-    /** Bring everything up; throws on failure (caller should then [close]). */
+    /**
+     * Bring everything up; throws on failure (caller should then [close]).
+     * [Transport.LSS_BLE] cameras: BLE auth -> start the AP. [Transport.WIFI_ONLY] cameras (no
+     * Bluetooth, e.g. D7200) are already broadcasting their AP, so the stored SSID/PSK is joined directly.
+     */
     suspend fun open() {
-        val ble = TagalongBle(ctx, Identity.clientId(ctx)) { log(it) }
-        val creds = try {
-            withContext(Dispatchers.IO) {
-                ble.connect(TagalongScanner(ctx) { log(it) }.scan()); ble.authenticate()
-                val c = ble.readWifiConfig()   // decrypt SSID/PSK over BLE
-                ble.startWifiAp()              // tell the camera to bring up its AP
-                c
-            }
-        } finally { ble.close() }
-        log("AP booting, waiting 6s ...")
-        delay(6000)
-        log("joining ${creds.ssid} ...")
-        val net = wifi.join(creds.ssid, creds.psk)
+        val profile = Profiles.active(ctx)
+        val ssid: String
+        val psk: String
+        if (profile.transport == Transport.WIFI_ONLY) {
+            require(profile.wifiSsid.isNotBlank()) { "no Wi-Fi SSID set for ${profile.name}" }
+            ssid = profile.wifiSsid; psk = profile.wifiPsk
+        } else {
+            val ble = TagalongBle(ctx, Identity.clientId(ctx)) { log(it) }
+            val creds = try {
+                withContext(Dispatchers.IO) {
+                    ble.connect(TagalongScanner(ctx) { log(it) }.scan()); ble.authenticate()
+                    val c = ble.readWifiConfig()   // decrypt SSID/PSK over BLE
+                    ble.startWifiAp()              // tell the camera to bring up its AP
+                    c
+                }
+            } finally { ble.close() }
+            log("AP booting, waiting 6s ...")
+            delay(6000)
+            ssid = creds.ssid; psk = creds.psk
+        }
+        log("joining $ssid ...")
+        val net = wifi.join(ssid, psk)
         val host = wifi.cameraHost(net)
         ptp = withContext(Dispatchers.IO) {
             // The PTP daemon can take a while to accept after the AP is up; retry with backoff.
