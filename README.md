@@ -68,8 +68,8 @@ New views are stateless composables with a `@Preview`; state and side effects li
 - Streaming save and the rebuilt EXIF are compiled but not yet verified end to end on the camera.
 - Thumbnail orientation for portrait shots is unchecked.
 - The photo list reads each object's info one by one (~25 s for 650 photos).
-- No cancel button for downloads; cancelling mid-transfer leaves the PTP link unusable until Photos is
-  reopened.
+- Download **Stop** ends a batch after the current file; there is no mid-file abort (that leaves the PTP
+  link unusable until Photos is reopened).
 - MakerNote (shutter count, focus data) is not copied into saved JPEGs; the NEF keeps it.
 
 ## Legal and provenance

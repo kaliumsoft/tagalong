@@ -29,7 +29,7 @@ class PtpIp(private val network: Network, private val host: String = "192.168.1.
     private val INIT_CMD_REQ=1; private val INIT_CMD_ACK=2; private val INIT_EVT_REQ=3; private val INIT_EVT_ACK=4
     private val OP_REQ=6; private val OP_RES=7; private val EVENT=8; private val START_DATA=9; private val DATA=10; private val END_DATA=12
     private val RC_OK=0x2001
-    val FMT_ASSOCIATION=0x3001
+    companion object { const val FMT_ASSOCIATION = 0x3001 }   // folder object, not a photo
 
     private fun le(vararg ints: Int) = ByteBuffer.allocate(ints.size*4).order(ByteOrder.LITTLE_ENDIAN)
         .apply { ints.forEach { putInt(it) } }.array()

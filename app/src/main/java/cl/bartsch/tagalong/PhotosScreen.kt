@@ -48,6 +48,7 @@ fun PhotosScreen(session: CameraSession, onClose: () -> Unit, log: (String) -> U
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Float?>(null) } // overall 0..1 for the current batch
+    var stopping by remember { mutableStateOf(false) }
 
     LaunchedEffect(session) {
         try { session.loadItems() } catch (e: Exception) { log("ERR list: ${e.javaClass.simpleName}: ${e.message}") }
@@ -58,7 +59,10 @@ fun PhotosScreen(session: CameraSession, onClose: () -> Unit, log: (String) -> U
         scope.launch {
             busy = true
             var ok = 0
-            list.forEachIndexed { n, i ->
+            var linkDead = false
+            for ((n, i) in list.withIndex()) {
+                // Stop only between files: aborting mid-transfer leaves the PTP link unusable.
+                if (stopping) break
                 status = "Saving ${n + 1} of ${list.size} · ${i.name}"
                 progress = n.toFloat() / list.size
                 try {
@@ -66,11 +70,15 @@ fun PhotosScreen(session: CameraSession, onClose: () -> Unit, log: (String) -> U
                         if (total > 0) progress = (n + done.toFloat() / total) / list.size
                     }
                     ok++
+                } catch (e: java.io.IOException) {
+                    // Socket broke mid-transfer: the PTP stream is out of sync, every later op would fail too.
+                    log("ERR ${i.name}: ${e.javaClass.simpleName}: ${e.message}"); linkDead = true; break
                 } catch (e: Exception) { log("ERR ${i.name}: ${e.javaClass.simpleName}: ${e.message}") }
             }
             val dest = if (original) "Download" else "Pictures"
-            status = "Saved $ok of ${list.size} to $dest/${session.folder}"
-            log(status); selected = emptySet(); busy = false; progress = null
+            status = "Saved $ok of ${list.size} to $dest/${session.folder}" +
+                when { linkDead -> " · camera link lost, reopen Photos"; stopping -> " (stopped)"; else -> "" }
+            log(status); selected = emptySet(); busy = false; progress = null; stopping = false
         }
     }
 
@@ -96,6 +104,7 @@ fun PhotosScreen(session: CameraSession, onClose: () -> Unit, log: (String) -> U
         onDownloadOriginal = { download(session.items.filter { it.handle in selected }, original = true) },
         onClearSelection = { selected = emptySet() },
         onBack = onClose,
+        onStop = if (busy && !stopping) ({ stopping = true; status = "Stopping after the current file…" }) else null,
     )
 
     viewing?.let { idx ->
@@ -144,6 +153,7 @@ fun PhotosContent(
     onDownloadOriginal: () -> Unit,
     onClearSelection: () -> Unit,
     onBack: () -> Unit,
+    onStop: (() -> Unit)? = null,
 ) {
     val selecting = selected.isNotEmpty()
     Scaffold(
@@ -187,8 +197,11 @@ fun PhotosContent(
                     val p = progress
                     if (busy && p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
                     else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text(status.ifBlank { "Reading the memory card…" }, style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(status.ifBlank { "Reading the memory card…" }, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f).padding(top = 4.dp))
+                        if (busy && onStop != null) TextButton(onClick = onStop) { Text("Stop") }
+                    }
                 }
             } else if (status.isNotBlank()) {
                 Text(status, style = MaterialTheme.typography.bodySmall,
@@ -429,7 +442,7 @@ private fun PhotosContentDownloadingPreview() {
             items = sampleItems(), thumbs = emptyMap(), selected = setOf(1, 2), loading = false,
             status = "Saving 1 of 2 · _MBR0337.NEF", busy = true, progress = 0.25f,
             onNeedThumb = {}, onOpen = {}, onSelect = {}, onDownloadJpeg = {}, onDownloadOriginal = {},
-            onClearSelection = {}, onBack = {},
+            onClearSelection = {}, onBack = {}, onStop = {},
         )
     }
 }

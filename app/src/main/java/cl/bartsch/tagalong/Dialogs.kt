@@ -163,7 +163,19 @@ fun ManualWifiDialog(
                     modifier = Modifier.fillMaxWidth())
             }
         },
-        confirmButton = { TextButton(enabled = ssid.isNotBlank(), onClick = onJoin) { Text("Join & list") } },
+        confirmButton = { TextButton(enabled = ssid.isNotBlank(), onClick = onJoin) { Text("Join & browse") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun ConfirmDeleteCameraDialog(name: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Delete $name?") },
+        text = { Text("Its client id is lost, so the camera must be paired with this phone again.") },
+        confirmButton = { TextButton(onClick = onConfirm) {
+            Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
     )
 }
@@ -195,6 +207,10 @@ private fun CamerasDialogPreview() = TagalongTheme {
 private fun CamerasDialogLockedPreview() = TagalongTheme {
     CamerasDialog(previewCameras, activeId = "1", locked = true, onSelect = {}, onDelete = {}, onAdd = {}, onClose = {})
 }
+
+@Preview(showBackground = true, name = "Delete camera")
+@Composable
+private fun ConfirmDeleteCameraDialogPreview() = TagalongTheme { ConfirmDeleteCameraDialog("D780", {}, {}) }
 
 @Preview(showBackground = true, name = "Add camera")
 @Composable

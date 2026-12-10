@@ -45,16 +45,15 @@ class CameraSession(private val ctx: Context, private val log: (String) -> Unit 
 
     /**
      * Bring everything up; throws on failure (caller should then [close]).
-     * [Transport.LSS_BLE] cameras: BLE auth -> start the AP. [Transport.WIFI_ONLY] cameras (no
-     * Bluetooth, e.g. D7200) are already broadcasting their AP, so the stored SSID/PSK is joined directly.
+     * Default: BLE auth -> decrypt the AP creds -> start the AP. [manual] SSID/PSK (typed by the user,
+     * camera AP already up) skips BLE and joins directly.
      */
-    suspend fun open() {
-        val profile = Profiles.active(ctx)
+    suspend fun open(manual: Pair<String, String>? = null) {
         val ssid: String
         val psk: String
-        if (profile.transport == Transport.WIFI_ONLY) {
-            require(profile.wifiSsid.isNotBlank()) { "no Wi-Fi SSID set for ${profile.name}" }
-            ssid = profile.wifiSsid; psk = profile.wifiPsk
+        if (manual != null) {
+            require(manual.first.isNotBlank()) { "no Wi-Fi SSID given" }
+            ssid = manual.first; psk = manual.second
         } else {
             val ble = TagalongBle(ctx, Identity.clientId(ctx)) { log(it) }
             val creds = try {
@@ -76,8 +75,12 @@ class CameraSession(private val ctx: Context, private val log: (String) -> Unit 
             // The PTP daemon can take a while to accept after the AP is up; retry with backoff.
             var cam: PtpIp? = null
             for (attempt in 1..6) {
-                try { cam = PtpIp(net, host, log = { log(it) }).also { it.connect() }; break }
-                catch (e: Exception) { log("ptp connect try $attempt: ${e.javaClass.simpleName}: ${e.message}"); delay(3000) }
+                val c = PtpIp(net, host, log = { log(it) })
+                try { c.connect(); cam = c; break }
+                catch (e: Exception) {
+                    c.close()   // a half-open link makes the camera reject the next try
+                    log("ptp connect try $attempt: ${e.javaClass.simpleName}: ${e.message}"); delay(3000)
+                }
             }
             (cam ?: error("PTP connect failed after retries")).also { it.openSession(); log("ptp session open") }
         }
@@ -92,7 +95,7 @@ class CameraSession(private val ctx: Context, private val log: (String) -> Unit 
             for (h in handles.reversed()) {
                 val i = io { it.getObjectInfo(h) }
                 val n = i.name.uppercase()
-                if (i.format == 0x3001 || !(n.endsWith(".NEF") || n.endsWith(".JPG") || n.endsWith(".JPEG"))) continue
+                if (i.format == PtpIp.FMT_ASSOCIATION || !(n.endsWith(".NEF") || n.endsWith(".JPG") || n.endsWith(".JPEG"))) continue
                 items.add(i)
             }
         } finally { loading = false }
@@ -103,7 +106,7 @@ class CameraSession(private val ctx: Context, private val log: (String) -> Unit 
         if (thumbs.containsKey(handle) || !requested.add(handle)) return
         var ok = false
         try {
-            decode(io { it.getThumb(handle) })?.let { thumbs[handle] = it; ok = true }
+            decode(io { it.getThumb(handle) }, rgb565 = true)?.let { thumbs[handle] = it; ok = true }
         } finally { if (!ok) requested.remove(handle) }   // cancelled/failed: allow a retry
     }
 
@@ -197,9 +200,11 @@ class CameraSession(private val ctx: Context, private val log: (String) -> Unit 
 
     companion object {
         /** Decode a JPEG, subsampled so the longest side stays near [maxDim], honouring EXIF rotation. */
-        fun decode(b: ByteArray?, maxDim: Int = 0): Bitmap? {
+        fun decode(b: ByteArray?, maxDim: Int = 0, rgb565: Boolean = false): Bitmap? {
             if (b == null || b.isEmpty()) return null
             val opts = BitmapFactory.Options()
+            // shortcut: grid thumbs are kept for the whole session; 565 halves that (~40 KB each), add an LruCache if cards >5k photos OOM.
+            if (rgb565) opts.inPreferredConfig = Bitmap.Config.RGB_565
             if (maxDim > 0) {
                 opts.inJustDecodeBounds = true
                 BitmapFactory.decodeByteArray(b, 0, b.size, opts)

@@ -15,12 +15,7 @@ import java.util.UUID
  * @param mac     public BT MAC (informational + bond matching); the LE address rotates so scans
  *                never rely on it
  * @param lastAddr last LE address the camera was seen at
- * @param transport how the camera is reached; [Transport.WIFI_ONLY] bodies (e.g. D7200) have no
- *                  Bluetooth, so btName/mac/clientId are unused and the AP creds below are used
- * @param wifiSsid  camera AP SSID for [Transport.WIFI_ONLY] (from the camera's Wi-Fi menu)
- * @param wifiPsk   camera AP passphrase for [Transport.WIFI_ONLY]
  */
-enum class Transport { LSS_BLE, WIFI_ONLY }
 
 data class Profile(
     val id: String,
@@ -29,9 +24,6 @@ data class Profile(
     val mac: String,
     val clientIdHex: String,
     val lastAddr: String = "",
-    val transport: Transport = Transport.LSS_BLE,
-    val wifiSsid: String = "",
-    val wifiPsk: String = "",
 )
 
 object Profiles {
@@ -54,9 +46,7 @@ object Profiles {
             return (0 until a.length()).map { i ->
                 a.getJSONObject(i).let { o ->
                     Profile(o.getString("id"), o.getString("name"), o.optString("btName"),
-                        o.optString("mac"), o.getString("clientId"), o.optString("lastAddr"),
-                        Transport.entries.firstOrNull { it.name == o.optString("transport") } ?: Transport.LSS_BLE,
-                        o.optString("wifiSsid"), o.optString("wifiPsk"))
+                        o.optString("mac"), o.getString("clientId"), o.optString("lastAddr"))
                 }
             }
         }
@@ -71,8 +61,7 @@ object Profiles {
         val a = JSONArray()
         l.forEach {
             a.put(JSONObject().put("id", it.id).put("name", it.name).put("btName", it.btName)
-                .put("mac", it.mac).put("clientId", it.clientIdHex).put("lastAddr", it.lastAddr)
-                .put("transport", it.transport.name).put("wifiSsid", it.wifiSsid).put("wifiPsk", it.wifiPsk))
+                .put("mac", it.mac).put("clientId", it.clientIdHex).put("lastAddr", it.lastAddr))
         }
         prefs(ctx).edit().putString(KEY_LIST, a.toString()).apply()
     }
@@ -86,12 +75,9 @@ object Profiles {
     fun setActive(ctx: Context, id: String) { prefs(ctx).edit().putString(KEY_ACTIVE, id).apply() }
 
     /** New profile with a fresh random client id; blank btName/mac are fine (btName is learned). */
-    fun add(
-        ctx: Context, name: String, btName: String, mac: String,
-        transport: Transport = Transport.LSS_BLE, wifiSsid: String = "", wifiPsk: String = "",
-    ): Profile {
+    fun add(ctx: Context, name: String, btName: String, mac: String): Profile {
         val p = Profile(UUID.randomUUID().toString(), name.trim(), btName.trim(),
-            mac.trim().uppercase(), randomId(), "", transport, wifiSsid.trim(), wifiPsk)
+            mac.trim().uppercase(), randomId())
         save(ctx, list(ctx) + p)
         return p
     }

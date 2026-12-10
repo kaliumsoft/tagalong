@@ -65,8 +65,12 @@ class SyncService : Service() {
         if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Auto-sync", NotificationManager.IMPORTANCE_LOW))
-        startForeground(NOTIF_ID, notif("Starting ..."),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        try {
+            startForeground(NOTIF_ID, notif("Starting ..."),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } catch (e: SecurityException) {   // location/BT permission revoked: don't crash the app
+            log("auto-sync needs Location + Nearby devices permission"); stopSelf(); return START_NOT_STICKY
+        }
         if (job == null) {
             running.value = true
             wakeLock = getSystemService(PowerManager::class.java)
@@ -105,7 +109,7 @@ class SyncService : Service() {
                 val ble = TagalongBle(this, Identity.clientId(this)) { log(it) }
                 try {
                     status("Connecting ...")
-                    withContext(Dispatchers.IO) { ble.connect(TagalongScanner(this@SyncService) { log(it) }.scan()); ble.authenticate() }
+                    withContext(Dispatchers.IO) { ble.connect(TagalongScanner(this@SyncService) { log(it) }.scan(lowPower = true)); ble.authenticate() }
                     retrySec = 10
                     log("auto-sync running, every ${intervalSec(this)} s")
                     var first = true

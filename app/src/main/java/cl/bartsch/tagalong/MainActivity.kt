@@ -4,7 +4,6 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
-import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -80,6 +79,17 @@ fun App() {
         profiles = Profiles.list(ctx); activeId = Profiles.active(ctx).id
         identityHex = Identity.clientIdHex(ctx); refreshBonded()
     }
+    /** Photos over Wi-Fi: creds decrypted over BLE, or [manual] SSID/PSK typed by the user. */
+    fun openPhotos(manual: Pair<String, String>?) {
+        if (opening) return
+        opening = true   // set before launch: a double tap must see it
+        scope.launch {
+            val s = CameraSession(ctx) { log(it) }
+            try { s.open(manual); session = s }
+            catch (e: Exception) { log("ERR ${e.javaClass.simpleName}: ${e.message}"); s.close() }
+            finally { opening = false }
+        }
+    }
     fun cameraInfo(): String {
         val p = Profiles.active(ctx)
         val bd = runCatching { TagalongScanner(ctx).bondedDevice() }.getOrNull()
@@ -127,8 +137,8 @@ fun App() {
                 val ble = TagalongBle(ctx, Identity.clientId(ctx)) { log(it) }
                 val scanner = TagalongScanner(ctx) { log(it) }
                 try {
-                    val loc = lastKnownLocation(ctx)
-                    if (loc == null) log("no GPS fix yet — registering without location sync")
+                    val loc = lastKnownLocation(ctx) { log(it) }
+                    if (loc == null) log("registering without location sync")
                     withContext(Dispatchers.IO) {
                         val dev = scanner.scan()
                         ble.connect(dev)
@@ -146,7 +156,7 @@ fun App() {
                 val ble = TagalongBle(ctx, Identity.clientId(ctx)) { log(it) }
                 val scanner = TagalongScanner(ctx) { log(it) }
                 try {
-                    val loc = lastKnownLocation(ctx) ?: run { log("no GPS fix yet"); return@launch }
+                    val loc = lastKnownLocation(ctx) { log(it) } ?: return@launch
                     log("fix ${loc.first}, ${loc.second}, ${loc.third} m")
                     withContext(Dispatchers.IO) {
                         // Scan first: this both confirms the camera is actually advertising and
@@ -161,35 +171,8 @@ fun App() {
                 } catch (e: Exception) { log("ERR ${e.message}") } finally { ble.close() }
             }
         },
-        onAutoWifi = {
-            scope.launch {
-                opening = true
-                val s = CameraSession(ctx) { log(it) }
-                try { s.open(); session = s }
-                catch (e: Exception) { log("ERR ${e.javaClass.simpleName}: ${e.message}"); s.close() }
-                finally { opening = false }
-            }
-        },
-        onJoinWifi = {
-            scope.launch {
-                val wifi = WifiCamera(ctx) { log(it) }
-                try {
-                    log("joining $ssid ...")
-                    val net = wifi.join(ssid, psk)
-                    withContext(Dispatchers.IO) {
-                        val cam = PtpIp(net)
-                        cam.connect(); cam.openSession()
-                        val handles = cam.getObjectHandles()
-                        log("${handles.size} objects on card")
-                        handles.take(10).forEach { h ->
-                            val i = cam.getObjectInfo(h)
-                            if (i.format != cam.FMT_ASSOCIATION) log("  ${i.name} ${i.size}B ${i.w}x${i.h}")
-                        }
-                        cam.closeSession(); cam.close()
-                    }
-                } catch (e: Exception) { log("ERR ${e.message}") } finally { wifi.release() }
-            }
-        },
+        onAutoWifi = { openPhotos(null) },
+        onJoinWifi = { openPhotos(ssid to psk) },
         onClearLog = { logLines.clear() },
         pairOnMain = !bonded,
         photosBusy = opening,
@@ -209,7 +192,14 @@ fun App() {
         autoRunning = autoRunning,
         onSetInterval = { intervalSec = it; prefs.edit().putInt("sync_interval_s", it).apply(); log("auto-sync interval ${fmtInterval(it)}") },
         onToggleAutoSync = {
-            if (autoRunning) SyncService.stop(ctx) else SyncService.start(ctx)
+            when {
+                autoRunning -> SyncService.stop(ctx)
+                // Android 14 refuses a location foreground service without the permission (crash).
+                // Stopping before startForeground still crashes, so every permission must be granted up front.
+                perms.filter { it != "android.permission.POST_NOTIFICATIONS" }.any { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED } ->
+                    { log("auto-sync needs Location + Nearby devices permission"); permLauncher.launch(perms) }
+                else -> SyncService.start(ctx)
+            }
         },
     )
 }
@@ -252,6 +242,7 @@ fun ScreenContent(
     var showAdd by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var showCreds by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<Profile?>(null) }
 
     val active = profiles.firstOrNull { it.id == activeId }
     val syncBlocked = when {
@@ -412,8 +403,10 @@ fun ScreenContent(
 
     if (showInfo) CameraInfoDialog(infoProvider(), onClose = { showInfo = false })
     if (showCameras) CamerasDialog(profiles, activeId, locked = autoRunning,
-        onSelect = { onSelectProfile(it); showCameras = false }, onDelete = onDeleteProfile,
+        onSelect = { onSelectProfile(it); showCameras = false }, onDelete = { id -> deleting = profiles.firstOrNull { it.id == id } },
         onAdd = { showCameras = false; showAdd = true }, onClose = { showCameras = false })
+    deleting?.let { d -> ConfirmDeleteCameraDialog(d.name,
+        onConfirm = { deleting = null; onDeleteProfile(d.id) }, onCancel = { deleting = null }) }
     if (showAdd) AddCameraDialog(onAdd = { n, bt, mac -> showAdd = false; onAddProfile(n, bt, mac) },
         onCancel = { showAdd = false })
     if (showInterval) IntervalDialog(intervalSec, onSet = { onSetInterval(it); showInterval = false },
@@ -499,15 +492,18 @@ private fun buildStamp(ctx: Context): String {
         .format(java.util.Date(t))
 }
 
-@SuppressLint("MissingPermission")
-private fun lastKnownLocation(ctx: Context): Triple<Double, Double, Double>? {
-    val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-    for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-        runCatching { lm.getLastKnownLocation(p) }.getOrNull()?.let {
-            return Triple(it.latitude, it.longitude, it.altitude)
-        }
-    }
-    return null
+/** Ask for a live fix (up to 15 s) with the same freshness rule as auto-sync; the OS cache alone is usually stale. */
+private suspend fun lastKnownLocation(ctx: Context, log: (String) -> Unit): Triple<Double, Double, Double>? {
+    val lm = ctx.getSystemService(android.location.LocationManager::class.java)
+    if (!lm.isLocationEnabled) { log("Location is off — turn it on to sync GPS"); return null }
+    log("getting GPS fix ...")
+    val t = FixTracker(ctx)
+    t.start(1000)
+    try {
+        repeat(30) { t.best()?.let { return it }; kotlinx.coroutines.delay(500) }
+        log("no GPS fix within 15 s; move near a window and retry")
+        return null
+    } finally { t.stop() }
 }
 
 @Composable

@@ -38,7 +38,7 @@ class TagalongBle(
     private val authInd = Channel<ByteArray>(Channel.UNLIMITED)
     private var readAck: CompletableDeferred<ByteArray?>? = null
 
-    // Last auth session params, for offline validation of the session cipher (see dumpWifiConfig).
+    // Last auth session params: the session-cipher key for readWifiConfig() is derived from them.
     private var lastNc: ByteArray = ByteArray(0)
     private var lastNs: ByteArray = ByteArray(0)
     private var lastS4: ByteArray = ByteArray(0)

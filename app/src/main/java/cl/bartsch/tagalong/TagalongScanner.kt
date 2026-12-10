@@ -65,11 +65,11 @@ class TagalongScanner(private val context: Context, private val log: (String) ->
         val n = name ?: return false
         val bt = profile.btName
         return if (bt.isNotBlank()) n.equals(bt, ignoreCase = true)
-               else n.startsWith("AAAA") || n.contains("801")
+               else n.startsWith("AAAA")
     }
 
     /** Scan until a Nikon camera is seen (by name prefix or LSS service UUID), or timeout. */
-    suspend fun scan(timeoutMs: Long = 15_000): BluetoothDevice {
+    suspend fun scan(timeoutMs: Long = 15_000, lowPower: Boolean = false): BluetoothDevice {
         val scanner = btm.adapter.bluetoothLeScanner ?: error("BLE scanner unavailable (adapter off?)")
         val found = CompletableDeferred<BluetoothDevice>()
         val cb = object : ScanCallback() {
@@ -95,7 +95,8 @@ class TagalongScanner(private val context: Context, private val log: (String) ->
             }
         }
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+            // Auto-sync retries all day while the camera sleeps; LOW_LATENCY there drains the battery.
+            .setScanMode(if (lowPower) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_LATENCY).build()
         log("scanning for camera ...")
         scanner.startScan(null, settings, cb)
         try {
@@ -156,34 +157,6 @@ class TagalongScanner(private val context: Context, private val log: (String) ->
             return dev
         } finally {
             runCatching { context.unregisterReceiver(rx) }
-        }
-    }
-
-    /** Create an OS bond with the device if not already bonded; suspend until done. */
-    suspend fun ensureBonded(device: BluetoothDevice, timeoutMs: Long = 30_000): BluetoothDevice {
-        if (device.bondState == BluetoothDevice.BOND_BONDED) { log("already bonded"); return device }
-
-        val bonded = CompletableDeferred<Boolean>()
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) {
-                val d = intent.bluetoothDevice()
-                if (d?.address != device.address) return
-                when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)) {
-                    BluetoothDevice.BOND_BONDED -> bonded.complete(true)
-                    BluetoothDevice.BOND_NONE   -> if (!bonded.isCompleted) bonded.complete(false)
-                }
-            }
-        }
-        context.registerReceiver(receiver, IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED))
-        try {
-            log("pairing with ${device.name ?: device.address} (put camera in pairing mode) ...")
-            check(device.createBond()) { "createBond() rejected" }
-            val ok = withTimeout(timeoutMs) { bonded.await() }
-            check(ok) { "bonding failed/cancelled" }
-            log("bonded")
-            return device
-        } finally {
-            runCatching { context.unregisterReceiver(receiver) }
         }
     }
 }
