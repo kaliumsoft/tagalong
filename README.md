@@ -24,18 +24,19 @@ browses/downloads photos over the camera's Wi-Fi. Kotlin + Jetpack Compose, pack
 - **Camera profiles** — one profile per camera (name, Bluetooth name, MAC, its own client id). Switch,
   add and delete from ⋮ → Cameras…; ⋮ → Camera info shows the active camera's details. One camera at a
   time.
-- **Pair camera (BT)** — shown only while the camera isn't bonded; until then the other actions are
+- **Pair camera (Bluetooth)** — shown only while the camera isn't bonded; until then the other actions are
   greyed out. It does BLE auth + time/location first (registers the client id), then the classic-BT bond.
 
 ## Build / run
-1. Open `android/` in Android Studio (AGP 9.5, Kotlin 2.2, Gradle 9.6; SDK 34 is fetched on sync).
-2. Run on the phone with USB debugging, or from the CLI: `./gradlew.bat :app:installDebug`.
+1. Open the repository root in Android Studio (AGP 9.5, Kotlin 2.2, Gradle 9.6; SDK 34 is fetched on sync).
+2. Run on the phone with USB debugging, or from the CLI: `./gradlew :app:installDebug`
+   (on Windows, use `gradlew.bat` in place of `./gradlew`).
 3. Grant Bluetooth, Location and Notification permissions.
 4. **Disable SnapBridge first** — it holds the BLE link and the camera stops advertising:
    `adb shell pm disable-user com.nikon.snapbridge.cmru` (re-enable with `pm enable`).
-5. Put the camera in pairing mode and tap **Pair camera (BT)** the first time.
+5. Put the camera in pairing mode and tap **Pair camera (Bluetooth)** the first time.
 
-Unit tests (auth vectors, session-cipher KAT, location range): `./gradlew.bat :app:testDebugUnitTest`.
+Unit tests (auth vectors, session-cipher KAT, location range): `./gradlew :app:testDebugUnitTest`.
 Live log: `adb logcat -v time Tagalong:I "*:S"` (the on-screen log is timestamped too).
 
 Notes:
