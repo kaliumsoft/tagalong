@@ -1,0 +1,42 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # Matches gradle/gradle-daemon-jvm.properties, so Gradle does not download its own JDK.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: jetbrains
+          java-version: 21
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Test and build the signed APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEYSTORE_FILE: ${{ runner.temp }}/release.p12
+        run: |
+          printf %s "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+          # The configuration cache would write the password to disk.
+          ./gradlew --no-configuration-cache :app:testDebugUnitTest :app:assembleRelease
+          rm "$KEYSTORE_FILE"
+      - name: Publish the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          apk="tagalong-$TAG.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+          gh release create "$TAG" "$apk" "$apk.sha256" --verify-tag --title "Tagalong $TAG" --generate-notes \
+            --notes "APK for Android 10 or later. Tested only with a Nikon D780."
