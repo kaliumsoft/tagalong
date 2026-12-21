@@ -73,7 +73,7 @@ dd { margin: .2rem 0 1rem; color: var(--soft); }
 ol { padding-left: 1.4rem; margin: 1.5rem 0 0; max-width: 46rem; }
 ol li { padding: 0 0 1.1rem .5rem; }
 ol li::marker { font-weight: 700; color: var(--primary); }
-pre { margin: .6rem 0; padding: .8rem 1rem; background: var(--variant); border-radius: 10px; white-space: pre-wrap; }
+pre { margin: .6rem 0; padding: .8rem 1rem; background: var(--variant); border-radius: 10px; white-space: pre-wrap; max-width: 46rem; }
 .limits { background: var(--variant); margin-top: 5rem; padding-block: 4rem; }
 .limits ul { padding-left: 1.2rem; margin: 1.25rem 0 0; max-width: 46rem; }
 .limits li { margin-bottom: .6rem; }
@@ -99,7 +99,7 @@ footer { padding-block: 3rem; color: var(--soft); font-size: .9375rem; }
         <h1>Your phone tells your D780 where and when it is.</h1>
         <p>Tagalong is an open-source Android app that keeps the camera's clock and GPS current over Bluetooth, and copies photos off it over Wi-Fi. It does this without SnapBridge or a Nikon account.</p>
         <div class="actions">
-          <a class="button" href="#setup">Build and install it</a>
+          <a class="button" href="https://github.com/mbartsch/tagalong/releases/latest">Download the APK</a>
           <a href="https://github.com/mbartsch/tagalong">Read the source</a>
         </div>
       </div>
@@ -150,19 +150,21 @@ footer { padding-block: 3rem; color: var(--soft); font-size: .9375rem; }
   </section>
 
   <section class="wrap" id="setup">
-    <h2>Build and install it</h2>
-    <p>There is no packaged release yet. You need Android 10 or later and the Android SDK, or Android Studio.</p>
+    <h2>Install it</h2>
+    <p>You need a phone with Android 10 or later, and a computer with <code>adb</code> to disable SnapBridge.</p>
     <ol>
-      <li>Connect your phone with USB debugging on, then build and install:
-        <pre><code>git clone https://github.com/mbartsch/tagalong.git
-cd tagalong
-./gradlew :app:installDebug</code></pre></li>
+      <li><a href="https://github.com/mbartsch/tagalong/releases/latest">Download the APK</a> from the latest GitHub release and open it on your phone. Android asks you to allow installs from your browser or file manager.</li>
       <li>Disable SnapBridge. It holds the Bluetooth link, so Tagalong cannot find the camera while it runs:
         <pre><code>adb shell pm disable-user com.nikon.snapbridge.cmru</code></pre>
         To bring it back later, run <code>adb shell pm enable com.nikon.snapbridge.cmru</code>.</li>
       <li>Open Tagalong and grant the Bluetooth, Location and Notification permissions.</li>
       <li>On the camera, open SETUP, then Connect to smart device. In Tagalong, tap <strong>Pair camera (Bluetooth)</strong>.</li>
     </ol>
+    <p>To build it yourself instead, install the Android SDK, connect your phone with USB debugging on, and run:</p>
+    <pre><code>git clone https://github.com/mbartsch/tagalong.git
+cd tagalong
+./gradlew :app:installDebug</code></pre>
+    <p>A build you make yourself has a different signing key. Uninstall one before you install the other.</p>
   </section>
 
   <div class="limits">
